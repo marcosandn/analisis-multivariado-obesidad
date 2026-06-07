@@ -1,0 +1,368 @@
+---
+title: 'PARCIAL #2 PARTE PRÁCTICA'
+author: "Marcos Noriega - Divey Ortiz"
+date: "2025-11-11"
+output:
+  pdf_document:
+    toc: true
+    toc_depth: '4'
+  html_document:
+    toc: true
+    toc_depth: 4
+    toc_float: true
+    collapsed: true
+    smooth_scroll: true
+    theme: flatly
+    highlight: kate
+    df_print: paged
+    code_folding: show
+---
+
+```{r setup, include=FALSE}
+knitr::opts_chunk$set(
+  warning = FALSE,  # Suprime TODOS los avisos del documento
+  message = FALSE   # Suprime TODOS los mensajes del documento
+)
+```
+
+UNIVERSIDAD NACIONAL DE COLOMBIA
+FACULTAD DE CIENCIAS
+PROGRAMA DE ESTADÍSTICA
+
+ESTADÍSTICA DESCRIPTIVA MULTIVARIADA
+
+PROYECTO FINAL:
+“ANÁLISIS MULTIVARIADO DE HÁBITOS DE VIDA Y SU RELACIÓN CON LA OBESIDAD”
+
+INTEGRANTES:
+- Marcos Noriega
+- Divey Ortiz
+
+DOCENTE:
+- Oscar Melo
+
+PERIODO: 2025 - 2
+
+Bogotá, Colombia
+2025
+
+```{r, echo = FALSE, include=FALSE}
+library(readr)
+library(Matrix)
+library(dplyr)
+library(GGally)
+library(corrplot)
+library(FactoClass)
+library(factoextra)
+library(psych)
+library(ade4)
+library(FactoMineR)
+library(knitr)
+library(tidyr)
+library(ggplot2)
+library(RColorBrewer)
+library(viridis)
+library(readxl)
+install.packages("RColorBrewer")
+```
+
+# Limpieza y Resumen
+```{r}
+datos <- read_csv("ObesityDataSet_raw_and_data_sinthetic.csv")
+
+datos_obesidad <- datos %>%
+  rename(
+    EDAD = Age, # Edad
+    ALTURA = Height, # Altura en Metros
+    PESO = Weight, # Peso en Kg
+    CV = FCVC, # Frecuencia de Consumo de Vegetales
+    NCP = NCP, # Número de Comidas Principales
+    CH2O = CH2O, # Consumo de Agua Diario
+    AF = FAF, # Frecuencia de Actividad Física
+    UT = TUE, # Tiempo de Uso de Tecnología
+    
+    
+    SEXO = Gender, # Sexo
+    CEC = CAEC, # Consumo entre comidas
+    FUMA = SMOKE, # Fumador
+    HIST_OB_FAM = family_history_with_overweight, # Historial de Obesidad en la familia
+    CC = FAVC, # Consumo de alimentos de alta densidad energética
+    MC = SCC, # Monitoreo de Consumo de Calorías
+    C_ALC = CALC, # Consumo de Alcohol
+    TRP = MTRANS, # Medio de transporte frecuentado
+    NIV_OB = NObeyesdad # Nivel de Obesidad en el que se encuentra
+  )
+
+# Agregamos la variable IMC (Indice de Masa Corporal) y redondeamos otras
+datos_obesidad <- datos_obesidad %>% 
+  mutate(
+    IMC = round(PESO / (ALTURA^2), 1),
+    EDAD = round(EDAD, 0),
+    ALTURA = round(ALTURA, 2),
+    CH2O = round(CH2O, 0),
+    CV = round(CV, 0),
+    AF = round(AF, 0),
+    UT = round(UT, 0),
+    NCP = round(NCP, 0),
+    PESO = round(PESO, 1))
+head(datos_obesidad)
+
+# Verificamos si no hay NA'S
+conteo_na <- colSums(is.na(datos_obesidad))
+print(conteo_na)
+
+# Seleccionamos solo las variables cuantitativas y hacemos un resumen
+# Cuantitativas
+vrbs_cuant <- datos_obesidad %>% 
+  dplyr::select(EDAD, ALTURA, PESO, IMC)
+
+# Cualitativas
+vrbs_cuali <- datos_obesidad %>% 
+  dplyr::select(SEXO, CEC, FUMA, HIST_OB_FAM, CC, MC, C_ALC, TRP, NIV_OB,
+                CV, NCP, CH2O, AF, UT)
+
+# Convertir a factores NOMINALES
+nominales <- c("SEXO", "FUMA", "HIST_OB_FAM", "CC", "MC", "C_ALC", "TRP")
+datos_obesidad[nominales] <- lapply(datos_obesidad[nominales], factor)
+
+# Convertir a factores ORDINALES
+ordinales <- c("CEC", "CV", "NCP", "CH2O", "AF", "UT", "NIV_OB")
+datos_obesidad[ordinales] <- lapply(datos_obesidad[ordinales], function(x) factor(x, ordered = TRUE))
+```
+
+# Análisis Descriptivo
+```{r}
+# Vemos los resumenes de las variables cuantitativas y las frecuencias de las cualitativas
+summary(vrbs_cuant)
+lapply(vrbs_cuali, table)
+lapply(vrbs_cuali, function(x) round(prop.table(table(x))*100, 2))
+
+vrbs_cuant %>% 
+  gather(Variable, Valor) %>%
+  ggplot(aes(x = Valor)) + 
+  geom_histogram(bins = 15, fill = "#264653", color = "white") +
+  facet_wrap(~ Variable, scales = "free") +
+  theme_minimal() +
+  labs(title = "Distribución de Variables Cuantitativas", y = "Frecuencia") +
+  theme(plot.title = element_text(hjust = 0.4, face = "bold"))
+  
+vrbs_cuali %>%
+  dplyr::select(NIV_OB, SEXO, C_ALC, FUMA, TRP, AF) %>%
+  gather(Variable, Categoria) %>%
+  ggplot(aes(Categoria)) +
+  geom_bar(fill = "#2A9D8F", alpha = .95) +
+  # Como solo hay 4, facet_wrap las organizará automáticamente (2x2)
+  facet_wrap(~ Variable, scales = "free") +
+  theme_minimal() +
+  # Ajustamos el tema como lo teníamos
+  theme(axis.text.x = element_text(angle = 90, hjust = 1, vjust = 0.5)) +
+  labs(title="Distribución de 4 Variables Cualitativas Clave", x="", y="Frecuencia") +
+  theme(plot.title = element_text(hjust = 0.5, face = "bold"))
+
+
+# Boxplots para detectar Outliers
+# Odrdenamos las categorias
+datos_obesidad$NIV_OB <- factor(
+  datos_obesidad$NIV_OB,
+  levels = c(
+    "Insufficient_Weight", "Normal_Weight",
+    "Overweight_Level_I", "Overweight_Level_II",
+    "Obesity_Type_I", "Obesity_Type_II", "Obesity_Type_III"
+  )
+)
+
+ggplot(datos_obesidad, aes(x = NIV_OB, y = EDAD, fill = NIV_OB)) +
+  geom_boxplot(alpha = 0.7) +
+  theme_minimal() +
+  labs(title = "Edad según Categoría de Peso", x = "Categoría de Peso", y = "Edad") +
+  theme(axis.text.x = element_blank()) +
+  theme(plot.title = element_text(hjust = 0.7, face = "bold"))
+
+
+```
+
+
+# Análisis de Componentes Principales
+```{r}
+## Prueba PCA
+pca <- PCA(vrbs_cuant, scale.unit = TRUE, graph = FALSE)
+
+# Varianza explicada
+fviz_eig(pca, addlabels = TRUE, barfill="#003049", barcolor="white") +
+  labs(title="Varianza Explicada - PCA", x = "Dimensiones", y ="% de Varianza Explicada") +
+  theme(plot.title = element_text(hjust = 0.5, face = "bold"))
+
+# ---- 6.2 Círculo de correlaciones
+fviz_pca_var(
+  pca,
+  col.var = "cos2",
+  gradient.cols = c("#003049", "#f77f00", "#d62828"),
+  repel = TRUE
+) +
+  ggtitle("Círculo de Correlaciones - PCA") +
+  theme(plot.title = element_text(hjust = 0.5, face = "bold"))
+
+# Biplot coloreado por nivel de obesidad
+# Biplot de Nivel de Obsesidad en las Personas vs Variables Morfológicas
+palette_high_contrast <- c(
+  "#1F78B4", "#33A02C", "#E31A1C",
+  "#FF7F00", "#6A3D9A", "#001B3A", "#B15928"
+)
+
+# Biplot con colores contrastantes
+fviz_pca_biplot(
+  pca,
+  geom.var = c("arrow", "text"),
+  col.var = "black",
+  repel = TRUE, 
+  geom.ind = "point",
+  pointsize = 1.5,
+  pointshape = 19,
+  col.ind = datos_obesidad$NIV_OB,
+  
+  palette = palette_high_contrast[1:length(unique(datos_obesidad$NIV_OB))],
+  
+  title = "Biplot PCA: Nivel de Obesidad en las Personas vs Variables Morfológicas",
+  xlab = "Eje 1",
+  ylab = "Eje 2",
+  ggtheme = theme_classic()
+) +
+  theme(
+    plot.title = element_text(hjust = 0.1, face = "bold")
+  ) +
+  labs(
+    color = "Nivel de Obesidad"
+  )
+```
+
+# Análisis de Correspondencias múltiples
+```{r}
+str(datos_obesidad)
+# =============================
+# 5. AC - Análisis de Correspondencias Múltiples (ACM)
+# =============================
+acm_data <- datos_obesidad %>% 
+   dplyr::select(SEXO, HIST_OB_FAM, TRP, NIV_OB, CH2O, CV, AF)
+
+acm <- MCA(acm_data, graph = FALSE)
+
+# ---- 7.1 Varianza ACM
+fviz_screeplot(acm, addlabels = TRUE, barfill="#264653", barcolor="white") +
+  ggtitle("Inercia por Dimensiones - ACM") +
+  labs(x = "Dimensiones", y ="% de Varianza Explicada") +
+  theme(plot.title = element_text(hjust = 0.5, face = "bold"))
+
+# ---- 7.2 Mapa de variables ACM
+fviz_mca_var(acm,
+             repel = TRUE,
+             col.var = "cos2",
+             gradient.cols = c("#003049", "#d62828", "#f77f00")) +
+  ggtitle("Mapa de Variables - ACM") +
+  labs(title="Varianza Explicada - PCA", x = "Dimensiones", y ="% de Varianza Explicada")
+
+  # ---- 7.3 Individuos por obesidad
+fviz_mca_ind(acm,
+             col.ind = datos_obesidad$NIV_OB,
+             geom = "point",
+             palette = "Dark2",
+             alpha.ind = 0.6,
+             repel = TRUE) +
+  labs(color="Nivel Obesidad") +
+  ggtitle("ACM: Individuos según Obesidad") +
+  theme(plot.title = element_text(hjust = 0.6, face = "bold")) +
+  theme_minimal()
+
+```
+
+```{r}
+data_cluster <- scale(datos_obesidad %>% dplyr::select(EDAD, ALTURA, PESO, IMC))
+
+set.seed(99)
+km <- kmeans(data_cluster, centers = 4, nstart = 25)
+
+# ---- 8.1 Visualización Cluster
+fviz_cluster(km, data_cluster,
+             palette = "Dark2",
+             ellipse.type="euclid",
+             geom="point",
+             ggtheme=theme_minimal()) +
+  ggtitle("Clustering K-means sobre Variables Físicas")+
+  theme(plot.title = element_text(hjust = 0.6, face = "bold"))
+  
+
+# ---- 8.2 Comparación con Obesidad
+table(Cluster = km$cluster, Obesidad = datos_obesidad$NIV_OB)
+############################################################
+```
+
+```{r}
+# =============================
+# 7. CORRELACIÓN CANÓNICA
+# =============================
+# Creamos dos bloques: hábitos vs medidas corporales
+# Selección de bloques
+X_morf <- datos_obesidad %>% dplyr::select(EDAD, ALTURA, PESO, IMC)
+Y_hab <- datos_obesidad %>% dplyr::select(CV, NCP, CH2O, AF, UT)
+
+# Convertir a numeric por si R los reconoce como factor
+Y_hab <- Y_hab %>% mutate(across(everything(), as.numeric))
+
+# Estandarizar ambos bloques
+X_morf_z <- scale(X_morf)
+Y_hab_z <- scale(Y_hab)
+
+################
+library(CCA)
+library(CCP)
+
+cca_model <- cc(X_morf_z, Y_hab_z)
+# Visualizar correlaciones canónicas
+cca_model$cor
+
+# Pesos de variables morfológicas
+cca_model$xcoef
+# Pesos de variables de hábitos
+cca_model$ycoef
+
+# Prueba de significancia
+p.asym(cca_model$cor, nrow(X_morf_z), ncol(X_morf_z), ncol(Y_hab_z))
+
+corrs <- data.frame(
+  Variable = c(colnames(X_morf), colnames(Y_hab)),
+  Carga = c(cca_model$xcoef[,1], cca_model$ycoef[,1]),
+  Grupo = c(rep("Morfología", ncol(X_morf)), rep("Hábitos", ncol(Y_hab)))
+)
+corrs
+
+ggplot(corrs, aes(x=reorder(Variable, Carga), y=Carga, fill=Grupo)) +
+  geom_bar(stat="identity") +
+  coord_flip() +
+  theme_minimal() +
+  labs(title = "Pesos Canónicos en la Primera Función",
+       y = "Peso Canónico", x = "") +
+  theme(plot.title = element_text(hjust = 0.6, face = "bold"))
+
+```
+
+El análisis de correlación canónica fue aplicado para estudiar la relación entre un conjunto de variables morfológicas (edad, peso, estatura e IMC) y un conjunto de variables de hábitos (actividad física, número de comidas principales, consumo de agua, tiempo frente a pantallas y consumo de vegetales).
+La prueba mediante el estadístico Lambda de Wilks demostró que todas las funciones canónicas son estadísticamente significativas (p < 0.001 para las tres primeras funciones y p = 0.001 para la cuarta). Esto confirma que existe dependencia real entre los hábitos y la morfología corporal, y no es producto del azar.
+La primera función canónica fue la más relevante (correlación = 0.454), y sus pesos canónicos permiten interpretar qué variables más contribuyen a la relación entre hábitos y morfología:
+
+Altura (0.821) / Contribución positiva predominante.
+IMC (-0.498) / mayor peso negativo.
+Edad (-0.323) / contribución menor pero negativa.
+Peso (0.046) / Prácticamente irrelevante para esta función.
+
+Esto indica que el patrón morfológico asociado a los hábitos corresponde principalmente a personas más altas y con menor IMC.
+
+Por otro lado, las Variables de hábitos con mayor peso fueron:
+
+Actividad física (0.733) / principal hábito asociado.
+Número de comidas principales (0.342) / contribuye positivamente.
+Tiempo en pantallas (0.313) / peso moderado.
+Consumo de vegetales (-0.332) / contribución negativa.
+Consumo de agua (0.128) / baja relevancia.
+
+Esta relación indica que las personas más altas y con menor IMC tienden a realizar más actividad física, tener más comidas principales diarias y pasar menos tiempo sedentarias. Además, paradójicamente reportan menor consumo de vegetales de forma consistente.
+
+En conclusión, la significancia estadística del modelo respalda que los hábitos sí influyen sobre la morfología corporal. Sin embargo, el análisis de pesos canónicos revela que no todos los hábitos tienen el mismo impacto, sino que se destacan principalmente Actividad física, Número de comidas al día y Tiempo sedentario. Estos hábitos se relacionan de manera moderada con un menor IMC y una mayor estatura relativa, confirmando el papel relevante de los comportamientos activos en la composición corporal.
